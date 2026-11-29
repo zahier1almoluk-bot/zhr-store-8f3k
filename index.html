@@ -509,27 +509,64 @@ const PDF_URLS = ['jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
   'https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js'];
+function handleScanResult(decodedText) {
+  stopScanner();
+  if (scanMode === 'search') {
+    document.getElementById('searchInput').value = decodedText;
+    resetLimitAndRender();
+  } else if (scanMode === 'sale') {
+    document.getElementById('saleSearch').value = decodedText;
+    addSaleByBarcode(decodedText);
+  } else {
+    document.getElementById('itemBarcode').value = decodedText;
+  }
+}
+let nativeScan = null;
+// ماسح مدمج في Chrome (BarcodeDetector) لا يحتاج أي مكتبة خارجية ويعمل بدون إنترنت
+async function startNativeScanner() {
+  const formats = ['qr_code', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'codabar', 'data_matrix'];
+  let supported = formats;
+  try { const sup = await BarcodeDetector.getSupportedFormats(); supported = formats.filter(f => sup.includes(f)); } catch (_) {}
+  const detector = new BarcodeDetector({ formats: supported.length ? supported : undefined });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  const reader = document.getElementById('reader');
+  reader.innerHTML = '';
+  const video = document.createElement('video');
+  video.setAttribute('playsinline', ''); video.muted = true; video.srcObject = stream;
+  video.style.cssText = 'width:100%;border-radius:12px;background:#000';
+  reader.appendChild(video);
+  await video.play();
+  nativeScan = { stream, video, active: true };
+  const tick = async () => {
+    if (!nativeScan || !nativeScan.active) return;
+    try {
+      if (video.readyState >= 2) {
+        const codes = await detector.detect(video);
+        if (codes && codes.length && codes[0].rawValue) { handleScanResult(codes[0].rawValue); return; }
+      }
+    } catch (_) {}
+    setTimeout(tick, 150);
+  };
+  tick();
+}
 async function openScanner(mode) {
   scanMode = mode;
-  try { await loadScriptChain(SCANNER_URLS, () => typeof Html5QrCode !== 'undefined'); }
-  catch (e) { alert('مكتبة المسح غير محمّلة. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.\n(بعد نجاح التحميل مرة واحدة يعمل المسح بدون إنترنت)'); return; }
+  let libOk = true;
+  try { await loadScriptChain(SCANNER_URLS, () => typeof Html5QrCode !== 'undefined'); } catch (e) { libOk = false; }
   document.getElementById('scannerModal').classList.add('active');
+  if (!libOk) {
+    if ('BarcodeDetector' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try { await startNativeScanner(); return; }
+      catch (err) { alert('تعذر فتح الكاميرا: تأكد من فتح التطبيق عبر Chrome ومنح صلاحية الكاميرا.'); stopScanner(); return; }
+    }
+    alert('مكتبة المسح غير محمّلة وهذا المتصفح لا يدعم المسح المدمج. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.');
+    stopScanner(); return;
+  }
   html5QrCode = new Html5QrCode("reader");
   html5QrCode.start(
     { facingMode: "environment" },
     { fps: 10, qrbox: { width: 250, height: 250 } },
-    (decodedText) => {
-      stopScanner();
-      if (scanMode === 'search') {
-        document.getElementById('searchInput').value = decodedText;
-        resetLimitAndRender();
-      } else if (scanMode === 'sale') {
-        document.getElementById('saleSearch').value = decodedText;
-        addSaleByBarcode(decodedText);
-      } else {
-        document.getElementById('itemBarcode').value = decodedText;
-      }
-    }
+    handleScanResult
   ).catch(err => {
     alert('تعذر فتح الكاميرا: تأكد من فتح التطبيق عبر متصفح Chrome ومنح صلاحية الكاميرا.');
     stopScanner();
@@ -537,6 +574,12 @@ async function openScanner(mode) {
 }
 
 function stopScanner() {
+  if (nativeScan) {
+    nativeScan.active = false;
+    try { nativeScan.stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+    nativeScan = null;
+    const r = document.getElementById('reader'); if (r) r.innerHTML = '';
+  }
   if (html5QrCode) {
     html5QrCode.stop().catch(() => {});
     html5QrCode = null;
@@ -751,18 +794,41 @@ function invoiceCanvasPage(s,lines,pageIndex,pageCount){
  }
  return canvas;
 }
+// كاتب PDF بسيط مدمج (صفحات A4 من صور JPEG) — لا يحتاج أي مكتبة خارجية
+function jpegPagesToPdf(pages) {
+  const enc = new TextEncoder(), parts = [], offsets = [];
+  let len = 0;
+  const push = x => { const u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); len += u.length; };
+  const begin = id => { offsets[id] = len; push(id + ' 0 obj\n'); };
+  const n = pages.length, W = 595.28, H = 841.89;
+  push(Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A, 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+  begin(1); push('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  begin(2); push('<< /Type /Pages /Count ' + n + ' /Kids [' + pages.map((_, i) => (3 + i * 3) + ' 0 R').join(' ') + '] >>\nendobj\n');
+  pages.forEach((pg, i) => {
+    const pid = 3 + i * 3, cid = pid + 1, iid = pid + 2;
+    begin(pid); push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im0 ' + iid + ' 0 R >> >> /Contents ' + cid + ' 0 R >>\nendobj\n');
+    const content = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /Im0 Do Q';
+    begin(cid); push('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream\nendobj\n');
+    begin(iid); push('<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.bytes.length + ' >>\nstream\n');
+    push(pg.bytes); push('\nendstream\nendobj\n');
+  });
+  const total = 3 + n * 3, xrefAt = len;
+  let xr = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+  for (let id = 1; id < total; id++) xr += String(offsets[id]).padStart(10, '0') + ' 00000 n \n';
+  push(xr + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xrefAt + '\n%%EOF');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+function dataUrlToBytes(u) { const b = atob(u.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
 async function buildInvoicePDFBlob(s){
  if(!s||!Array.isArray(s.lines)||!s.lines.length)throw new Error('الفاتورة لا تحتوي على أصناف.');
- const JsPDF=await ensureJsPDF();await ensureLogo();
- const perPage=10,pageCount=Math.ceil(s.lines.length/perPage),pdf=new JsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
+ await ensureLogo();
+ const perPage=10,pageCount=Math.ceil(s.lines.length/perPage),pages=[];
  for(let page=0;page<pageCount;page++){
   const subset=s.lines.slice(page*perPage,(page+1)*perPage);const canvas=invoiceCanvasPage(s,subset,page,pageCount);
-  const data=canvas.toDataURL('image/jpeg',0.94);
-  if(page>0)pdf.addPage('a4','portrait');
-  pdf.addImage(data,'JPEG',0,0,210,297,undefined,'FAST');
+  pages.push({bytes:dataUrlToBytes(canvas.toDataURL('image/jpeg',0.94)),w:canvas.width,h:canvas.height});
   canvas.width=1;canvas.height=1;
  }
- const blob=pdf.output('blob');if(!blob||blob.size<5000)throw new Error('ملف PDF الناتج فارغ أو غير مكتمل.');return blob;
+ const blob=jpegPagesToPdf(pages);if(!blob||blob.size<5000)throw new Error('ملف PDF الناتج فارغ أو غير مكتمل.');return blob;
 }
 function invoiceShareMessage(s){return `محلات الزاهر للزيوت والاسبيرات\nفاتورة رقم: ${s.invoiceNo}\nالعملة: الجنيه السوداني\nالإجمالي: ${money(s.subtotal)} ج.س\nالخصم: ${money(s.discount)} ج.س\nالصافي: ${money(s.total)} ج.س\nالمدفوع: ${money(s.paid)} ج.س\nالمتبقي: ${money(s.due)} ج.س\nشكراً لتعاملكم معنا.`;}
 async function sendInvoiceWhatsApp(suppliedSale=null){
