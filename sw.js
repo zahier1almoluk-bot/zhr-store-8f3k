@@ -1,11 +1,15 @@
 // Service Worker — محلات الزاهر
 // عند تعديل أي ملف من ملفات التطبيق غيّر رقم النسخة ليصل التحديث للمستخدمين.
-const VERSION = 'alzaher-v7';
+const VERSION = 'alzaher-v8';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './logo.png', './icon-512.png', './icon-maskable-512.png'];
 // مكتبات خارجية تُخزَّن مؤقتاً أول مرة يعمل فيها التطبيق بالإنترنت لتعمل بعدها بدونه
 const LIBS = [
+  'https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
   'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
+  'https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js'
 ];
 
 self.addEventListener('install', e => {
@@ -30,7 +34,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  const isLib = LIBS.includes(req.url) || /unpkg\.com\/html5-qrcode|jspdf/.test(req.url);
+  const isLib = LIBS.includes(req.url) || /html5-qrcode|jspdf/.test(req.url);
   if (url.origin !== location.origin && !isLib) return;
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);

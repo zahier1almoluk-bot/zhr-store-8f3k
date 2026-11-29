@@ -13,7 +13,6 @@
 
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>محلات الزاهر للزيوت والاسبيرات</title>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <style>
   :root {
     --primary: #1e3a8a;
@@ -486,9 +485,34 @@ function undoBulkUpdate() {
   alert('تم استرجاع الأسعار السابقة بنجاح.');
 }
 
-function openScanner(mode) {
+// تحميل مكتبة خارجية من عدة مصادر بالترتيب (ملف محلي أولاً ثم الشبكات)
+function loadScriptChain(urls, test) {
+  return new Promise((resolve, reject) => {
+    let i = 0;
+    const next = () => {
+      if (test()) return resolve();
+      if (i >= urls.length) return reject(new Error('تعذر تحميل المكتبة. تحقق من اتصال الإنترنت ثم أعد المحاولة.'));
+      const sc = document.createElement('script');
+      sc.src = urls[i++];
+      sc.onload = () => (test() ? resolve() : next());
+      sc.onerror = () => { sc.remove(); next(); };
+      document.head.appendChild(sc);
+    };
+    next();
+  });
+}
+const SCANNER_URLS = ['html5-qrcode.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
+  'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js'];
+const PDF_URLS = ['jspdf.umd.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
+  'https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js'];
+async function openScanner(mode) {
   scanMode = mode;
-  if (typeof Html5QrCode === 'undefined') { alert('مكتبة المسح غير محمّلة بعد. اتصل بالإنترنت مرة واحدة ثم أعد فتح التطبيق.'); return; }
+  try { await loadScriptChain(SCANNER_URLS, () => typeof Html5QrCode !== 'undefined'); }
+  catch (e) { alert('مكتبة المسح غير محمّلة. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.\n(بعد نجاح التحميل مرة واحدة يعمل المسح بدون إنترنت)'); return; }
   document.getElementById('scannerModal').classList.add('active');
   html5QrCode = new Html5QrCode("reader");
   html5QrCode.start(
@@ -664,7 +688,7 @@ async function exportInvoicePDF(s){
 async function ensureJsPDF(){
  if(window.jspdf&&window.jspdf.jsPDF)return window.jspdf.jsPDF;
  if(window.jsPDF)return window.jsPDF;
- await new Promise((resolve,reject)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';sc.onload=resolve;sc.onerror=()=>reject(new Error('تعذر تحميل محرك PDF. تحقق من اتصال الإنترنت ثم أعد المحاولة.'));document.head.appendChild(sc);});
+ await loadScriptChain(PDF_URLS,()=>!!((window.jspdf&&window.jspdf.jsPDF)||window.jsPDF));
  const C=window.jspdf&&window.jspdf.jsPDF||window.jsPDF;if(!C)throw new Error('لم يتم تشغيل محرك PDF بصورة صحيحة.');return C;
 }
 let LOGO_IMG=null;
