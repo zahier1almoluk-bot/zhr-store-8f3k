@@ -105,6 +105,11 @@
   .sales-hint{font-size:.8rem;color:var(--muted)}.sales-record{padding:10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;align-items:center}
   @media(max-width:560px){.sales-grid{grid-template-columns:1fr}.sales-lines{font-size:.76rem}.sales-lines th,.sales-lines td{padding:6px 2px}.main-tabs{top:68px}.sales-wrap{padding:8px}.sales-panel{padding:10px}}
 
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+  .chip{background:#e0e7ff;color:var(--primary);border-radius:20px;padding:4px 10px;font-size:.78rem;display:inline-flex;gap:6px;align-items:center;direction:ltr;max-width:100%;word-break:break-all}
+  .chip button{border:none;background:none;cursor:pointer;color:var(--danger);font-weight:700;padding:0 2px}
+  .qr-badge{font-size:.72rem;padding:2px 8px;border-radius:20px;white-space:nowrap}
+  .qr-yes{background:#d1fae5;color:#065f46}.qr-no{background:#fee2e2;color:#991b1b}
 </style>
 </head>
 <body>
@@ -142,9 +147,18 @@
       <option value="OUT">كمية صفر / غير محدد</option>
     </select>
   </div>
+  <div class="search-row">
+    <select id="qrFilter" onchange="resetLimitAndRender()">
+      <option value="ALL">كل الأصناف (حسب QR المصنع)</option>
+      <option value="UNLINKED">بلا QR مصنع (غير مربوطة)</option>
+      <option value="LINKED">مربوطة بـQR مصنع</option>
+    </select>
+  </div>
+  <div id="qrStat" style="font-size:.8rem;color:var(--muted)"></div>
   <div class="action-grid">
     <button class="btn btn-primary" onclick="openItemModal()">➕ إضافة صنف</button>
     <button class="btn btn-outline" onclick="openBulkModal()">📈 تعديل الأسعار %</button>
+    <button class="btn btn-outline" onclick="openLabelModal()">🏷️ طباعة الملصقات</button>
     <button class="btn btn-outline" onclick="exportData()">💾 نسخة احتياطية كاملة</button>
     <button class="btn btn-outline" onclick="document.getElementById('importFile').click()">📂 استيراد بيانات</button>
     <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)">
@@ -206,11 +220,21 @@
       </div>
     </div>
     <div class="form-group">
-      <label>رمز الباركود / QR</label>
+      <label>الرمز الداخلي (يُنشأ تلقائياً، وهو الذي يُطبع في ملصق QR)</label>
       <div class="search-row">
         <input type="text" id="itemBarcode">
         <button class="btn btn-accent" type="button" onclick="openScanner('assign')">📷</button>
       </div>
+    </div>
+    <div class="form-group" style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px">
+      <label>🔗 رمز QR الخاص بالمصنع (إن وُجد على المنتج)</label>
+      <div id="extList" class="chips"></div>
+      <div class="search-row">
+        <input type="text" id="extInput" placeholder="امسح الرمز أو الصقه هنا" style="direction:ltr">
+        <button class="btn btn-accent" type="button" onclick="openScanner('assignExt')">📷 مسح</button>
+        <button class="btn btn-outline" type="button" onclick="addExtFromInput()">➕</button>
+      </div>
+      <small id="extMsg" style="color:var(--muted);display:block;margin-top:4px">إن لم يكن على المنتج QR فاتركه فارغاً، وسيُطبع له ملصق QR داخلي من زر 🏷️ طباعة الملصقات.</small>
     </div>
     <div style="display:flex; gap:8px; margin-top:16px;">
       <button class="btn btn-success" style="flex:1" onclick="saveItem()">حفظ</button>
@@ -243,6 +267,49 @@
       <button class="btn btn-primary" onclick="applyBulkUpdate()">تطبيق التعديل الآن</button>
       <button class="btn btn-danger" id="undoBtn" style="display:none;" onclick="undoBulkUpdate()">↩️ تراجع عن آخر تعديل جماعي</button>
       <button class="btn btn-outline" onclick="closeModal('bulkModal')">إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="labelModal">
+  <div class="modal-content">
+    <h2>🏷️ طباعة الملصقات</h2>
+    <p id="labelHelp" style="font-size:0.85rem; color:var(--muted);"></p>
+    <div class="form-group">
+      <label>نوع الملصق</label>
+      <select id="labelType" onchange="onLabelTypeChange()">
+        <option value="qr">QR صغير (مربع نحو 1×1 سم) — موصى به</option>
+        <option value="code128">باركود خطي كبير (24 ملصقاً في الصفحة)</option>
+      </select>
+    </div>
+    <div class="form-group" id="labelQrOpts">
+      <label>حجم رمز QR</label>
+      <select id="labelQrSize">
+        <option value="10">نحو 1 سم (صغير جداً)</option>
+        <option value="15">نحو 1.5 سم</option>
+        <option value="20">نحو 2 سم</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>الأصناف المطلوبة</label>
+      <select id="labelScope" onchange="updateLabelInfo()">
+        <option value="NOQR">المعروضة حالياً والتي ليس عليها QR مصنع (موصى به)</option>
+        <option value="FILTERED">كل المعروضة حالياً (حسب البحث والتصفية)</option>
+        <option value="INSTOCK">المعروضة حالياً والمتوفرة فقط (الكمية أكبر من صفر)</option>
+        <option value="ONE" id="labelOneOpt" style="display:none">هذا الصنف فقط</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>عدد الملصقات لكل صنف</label>
+      <input type="number" id="labelCopies" min="1" max="50" step="1" value="1" oninput="updateLabelInfo()">
+    </div>
+    <div class="form-group">
+      <label><input type="checkbox" id="labelShowName" checked> اسم الصنف &nbsp; <input type="checkbox" id="labelShowPrice" checked> سعر البيع</label>
+    </div>
+    <div id="labelInfo" style="font-size:0.85rem; color:var(--muted); margin:6px 0"></div>
+    <div style="display:flex; flex-direction:column; gap:8px; margin-top:16px;">
+      <button class="btn btn-primary" id="labelGoBtn" onclick="generateLabelsPDF()">📄 إنشاء ملف PDF</button>
+      <button class="btn btn-outline" onclick="closeModal('labelModal')">إغلاق</button>
     </div>
   </div>
 </div>
@@ -332,11 +399,13 @@ function getFilteredItems() {
   const stock = document.getElementById('stockFilter').value;
 
   return items.filter(item => {
-    const matchText = item.name.toLowerCase().includes(q) || (item.barcode && item.barcode.toLowerCase().includes(q));
+    const matchText = item.name.toLowerCase().includes(q) || (item.barcode && item.barcode.toLowerCase().includes(q)) || itemCodeMatches(item, q);
     const matchCat = cat === 'ALL' || item.category === cat;
     const numQty = qtyNum(item.quantity);
     const matchStock = stock === 'ALL' || (stock === 'IN' && numQty > 0) || (stock === 'OUT' && numQty <= 0);
-    return matchText && matchCat && matchStock;
+    const qrf = (document.getElementById('qrFilter') || {}).value || 'ALL';
+    const matchQr = qrf === 'ALL' || (qrf === 'LINKED' && hasExt(item)) || (qrf === 'UNLINKED' && !hasExt(item));
+    return matchText && matchCat && matchStock && matchQr;
   });
 }
 
@@ -346,6 +415,9 @@ function renderItems() {
   document.getElementById('inStockItems').textContent = items.filter(i => qtyNum(i.quantity) > 0).length;
   document.getElementById('filteredCount').textContent = filtered.length;
 
+  const linkedN = items.filter(hasExt).length;
+  const qs = document.getElementById('qrStat');
+  if (qs) qs.textContent = '🔗 مربوط بـQR مصنع: ' + linkedN + ' من ' + items.length + ' • بلا QR مصنع: ' + (items.length - linkedN);
   const list = document.getElementById('itemsList');
   const visible = filtered.slice(0, displayLimit);
   if (!items.length) {
@@ -364,8 +436,9 @@ function renderItems() {
         <div><span>الكمية</span><strong class="qty-val">${escapeHtml(item.quantity)} ${item.note ? '('+escapeHtml(item.note)+')' : ''}</strong></div>
       </div>
       <div class="item-footer">
-        <span>رمز: ${escapeHtml(item.barcode) || '-'}</span>
+        <span>رمز: ${escapeHtml(item.barcode) || '-'} <span class="qr-badge ${hasExt(item) ? 'qr-yes' : 'qr-no'}">${hasExt(item) ? '🔗 QR مصنع' + (item.extCodes.length > 1 ? ' ×' + item.extCodes.length : '') : 'بلا QR مصنع'}</span></span>
         <div class="card-actions">
+          <button class="btn btn-outline" onclick="openLabelModal(${item.id})">🏷️</button>
           <button class="btn btn-outline" onclick="openItemModal(${item.id})">✏️ تعديل</button>
           <button class="btn btn-danger" onclick="deleteItem(${item.id})">🗑️</button>
         </div>
@@ -378,6 +451,33 @@ function nextBarcode(){
   let max = 1000;
   for (const i of items) { const m = /^ZHR-(\d+)$/.exec(String(i.barcode||'')); if (m) max = Math.max(max, Number(m[1])); }
   return 'ZHR-' + (max + 1);
+}
+let modalExt = [], modalExtMoves = new Set();
+function renderExtList() {
+  const box = document.getElementById('extList'); if (!box) return;
+  box.innerHTML = modalExt.length
+    ? modalExt.map((c, i) => '<span class="chip">' + escapeHtml(c) + ' <button type="button" onclick="removeExt(' + i + ')">✖</button></span>').join('')
+    : '<span style="font-size:.8rem;color:var(--muted)">لا يوجد رمز مصنع مربوط بهذا الصنف</span>';
+}
+function removeExt(i) { const c = modalExt.splice(i, 1)[0]; if (c) modalExtMoves.delete(normCode(c)); renderExtList(); }
+function extMsg(t, bad) { const m = document.getElementById('extMsg'); if (m) { m.textContent = t; m.style.color = bad ? 'var(--danger)' : 'var(--success)'; } }
+function addExtFromInput() { const el = document.getElementById('extInput'); addExt(el.value); el.value = ''; }
+function addExt(raw) {
+  const code = String(raw ?? '').trim();
+  if (!code) return;
+  if (code.length > 300) return extMsg('الرمز طويل جداً.', true);
+  const nc = normCode(code);
+  if (modalExt.some(x => normCode(x) === nc)) return extMsg('هذا الرمز مضاف مسبقاً لهذا الصنف.', true);
+  const editId = document.getElementById('editId').value;
+  if (nc === normCode(document.getElementById('itemBarcode').value)) return extMsg('هذا هو الرمز الداخلي لهذا الصنف نفسه.', true);
+  const other = items.find(i => String(i.id) !== String(editId) && (normCode(i.barcode) === nc || (hasExt(i) && i.extCodes.some(x => normCode(x) === nc))));
+  if (other) {
+    if (normCode(other.barcode) === nc) return extMsg('هذا الرمز هو الرمز الداخلي للصنف: ' + other.name + ' ولا يمكن ربطه بصنف آخر.', true);
+    if (!confirm('هذا الرمز مربوط حالياً بالصنف:\n' + other.name + '\n\nهل تنقله إلى هذا الصنف؟')) return extMsg('لم يُضف الرمز.', true);
+    modalExtMoves.add(nc);
+  }
+  modalExt.push(code); renderExtList();
+  extMsg('✓ تمت إضافة الرمز. اضغط "حفظ" لإتمام الربط.', false);
 }
 function openItemModal(id = null) {
   document.getElementById('itemModal').classList.add('active');
@@ -393,6 +493,7 @@ function openItemModal(id = null) {
     document.getElementById('itemQty').value = item.quantity;
     document.getElementById('itemNote').value = item.note || '';
     document.getElementById('itemBarcode').value = item.barcode || '';
+    modalExt = hasExt(item) ? item.extCodes.slice() : [];
   } else {
     document.getElementById('modalTitle').textContent = 'إضافة صنف جديد';
     document.getElementById('editId').value = '';
@@ -402,7 +503,13 @@ function openItemModal(id = null) {
     document.getElementById('itemQty').value = '0';
     document.getElementById('itemNote').value = '';
     document.getElementById('itemBarcode').value = nextBarcode();
+    modalExt = [];
   }
+  modalExtMoves = new Set();
+  document.getElementById('extInput').value = '';
+  extMsg('إن لم يكن على المنتج QR فاتركه فارغاً، وسيُطبع له ملصق QR داخلي من زر 🏷️ طباعة الملصقات.', false);
+  document.getElementById('extMsg').style.color = 'var(--muted)';
+  renderExtList();
 }
 
 function newItemId(){let n=Date.now();const used=new Set(items.map(i=>i.id));while(used.has(n))n++;return n;}
@@ -424,8 +531,12 @@ function saveItem() {
     sellPrice: roundSellPrice(parseFloat(document.getElementById('itemSell').value) || 0),
     quantity: document.getElementById('itemQty').value.trim() || '0',
     note: document.getElementById('itemNote').value.trim(),
-    barcode: document.getElementById('itemBarcode').value.trim()
+    barcode: document.getElementById('itemBarcode').value.trim(),
+    extCodes: modalExt.slice()
   };
+  if (modalExtMoves.size) {
+    items.forEach(o => { if (String(o.id) !== String(data.id) && hasExt(o)) o.extCodes = o.extCodes.filter(x => !modalExtMoves.has(normCode(x))); });
+  }
 
   if (id) {
     const idx = items.findIndex(i => i.id === Number(id));
@@ -517,6 +628,8 @@ function handleScanResult(decodedText) {
   } else if (scanMode === 'sale') {
     document.getElementById('saleSearch').value = decodedText;
     addSaleByBarcode(decodedText);
+  } else if (scanMode === 'assignExt') {
+    addExt(decodedText);
   } else {
     document.getElementById('itemBarcode').value = decodedText;
   }
@@ -587,6 +700,345 @@ function stopScanner() {
   closeModal('scannerModal');
 }
 
+// ===== ملصقات الباركود (Code 128) — بدون أي مكتبة خارجية =====
+const C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
+function code128Widths(text) {
+  const codes = [104];
+  for (const ch of String(text)) { const c = ch.charCodeAt(0); if (c < 32 || c > 126) return null; codes.push(c - 32); }
+  let sum = codes[0]; for (let i = 1; i < codes.length; i++) sum += codes[i] * i;
+  codes.push(sum % 103, 106);
+  return codes.map(c => C128[c]).join('');
+}
+function drawCode128(ctx, text, x, y, h, moduleW) {
+  const w = code128Widths(text); if (!w) return 0;
+  let cx = x, bar = true;
+  for (const d of w) { const wd = Number(d) * moduleW; if (bar) ctx.fillRect(cx, y, wd, h); cx += wd; bar = !bar; }
+  return cx - x;
+}
+function code128Modules(text) { const w = code128Widths(text); return w ? [...w].reduce((a, d) => a + Number(d), 0) : 0; }
+
+// ===== مولّد QR مدمج (ISO 18004) — الإصدارات 1 إلى 6، أوضاع: أحرف وأرقام / بايت — بدون أي مكتبة خارجية =====
+const QRGen = (function () {
+  const ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+  // جدول الكتل لكل إصدار: [L, M, Q, H] وكل مستوى قائمة مجموعات [عدد الكتل، إجمالي الكلمات بالكتلة، كلمات البيانات بالكتلة]
+  const RS = [
+    [[[1, 26, 19]], [[1, 26, 16]], [[1, 26, 13]], [[1, 26, 9]]],
+    [[[1, 44, 34]], [[1, 44, 28]], [[1, 44, 22]], [[1, 44, 16]]],
+    [[[1, 70, 55]], [[1, 70, 44]], [[2, 35, 17]], [[2, 35, 13]]],
+    [[[1, 100, 80]], [[2, 50, 32]], [[2, 50, 24]], [[4, 25, 9]]],
+    [[[1, 134, 108]], [[2, 67, 43]], [[2, 33, 15], [2, 34, 16]], [[2, 33, 11], [2, 34, 12]]],
+    [[[2, 86, 68]], [[4, 43, 27]], [[4, 43, 19]], [[4, 43, 15]]]
+  ];
+  const ECC_BITS = [1, 0, 3, 2];          // L, M, Q, H
+  const ECC_NAMES = ['L', 'M', 'Q', 'H'];
+  const ALIGN = [0, 0, 18, 22, 26, 30, 34];
+
+  const EXP = new Array(512), LOG = new Array(256);
+  (function () { let x = 1; for (let i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 256) x ^= 0x11d; } for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255]; })();
+  const mul = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
+  function rsGen(n) {
+    let p = [1];
+    for (let i = 0; i < n; i++) { const q = new Array(p.length + 1).fill(0); for (let j = 0; j < p.length; j++) { q[j] ^= p[j]; q[j + 1] ^= mul(p[j], EXP[i]); } p = q; }
+    return p;
+  }
+  function rsEc(data, n) {
+    const g = rsGen(n), res = new Array(n).fill(0);
+    for (const d of data) { const f = d ^ res[0]; res.shift(); res.push(0); if (f) for (let i = 0; i < n; i++) res[i] ^= mul(g[i + 1], f); }
+    return res;
+  }
+  const dataCodewords = (v, lv) => RS[v - 1][lv].reduce((a, g) => a + g[0] * g[2], 0);
+
+  function toUtf8(str) { return Array.from(new TextEncoder().encode(str)); }
+  function pickMode(text) { for (const ch of text) if (ALNUM.indexOf(ch) < 0) return 'byte'; return 'alnum'; }
+  function dataBits(mode, text, bytes) { return mode === 'alnum' ? 11 * Math.floor(text.length / 2) + 6 * (text.length % 2) : 8 * bytes.length; }
+  function countBits(mode) { return mode === 'alnum' ? 9 : 8; }
+
+  // يختار أصغر إصدار يتسع للنص، ثم أعلى مستوى تصحيح أخطاء يتسع داخل نفس الإصدار
+  function plan(text) {
+    const mode = pickMode(text), bytes = toUtf8(text), need = 4 + countBits(mode) + dataBits(mode, text, bytes);
+    if (mode === 'byte' && bytes.length > 255) return null;
+    for (let v = 1; v <= 6; v++) {
+      if (need <= dataCodewords(v, 0) * 8) {
+        let lv = 0; for (let l = 3; l >= 0; l--) if (need <= dataCodewords(v, l) * 8) { lv = l; break; }
+        return { v, lv, mode, bytes };
+      }
+    }
+    return null;
+  }
+
+  function buildCodewords(text, p) {
+    const bits = []; const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+    if (p.mode === 'alnum') {
+      put(2, 4); put(text.length, 9);
+      for (let i = 0; i < text.length; i += 2) {
+        if (i + 1 < text.length) put(ALNUM.indexOf(text[i]) * 45 + ALNUM.indexOf(text[i + 1]), 11); else put(ALNUM.indexOf(text[i]), 6);
+      }
+    } else { put(4, 4); put(p.bytes.length, 8); p.bytes.forEach(b => put(b, 8)); }
+    const cap = dataCodewords(p.v, p.lv) * 8;
+    for (let i = 0; i < 4 && bits.length < cap; i++) bits.push(0);
+    while (bits.length % 8) bits.push(0);
+    const cw = []; for (let i = 0; i < bits.length; i += 8) { let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; cw.push(b); }
+    for (let pad = 0; cw.length < cap / 8; pad++) cw.push(pad % 2 ? 0x11 : 0xEC);
+    // تقسيم إلى كتل وحساب تصحيح الأخطاء ثم التشذير
+    const blocks = []; let pos = 0;
+    for (const [count, total, data] of RS[p.v - 1][p.lv]) for (let k = 0; k < count; k++) { const d = cw.slice(pos, pos + data); pos += data; blocks.push({ d, e: rsEc(d, total - data) }); }
+    const out = []; const maxD = Math.max(...blocks.map(b => b.d.length)), maxE = blocks[0].e.length;
+    for (let i = 0; i < maxD; i++) for (const b of blocks) if (i < b.d.length) out.push(b.d[i]);
+    for (let i = 0; i < maxE; i++) for (const b of blocks) out.push(b.e[i]);
+    const res = []; out.forEach(b => { for (let i = 7; i >= 0; i--) res.push((b >>> i) & 1); });
+    return res;
+  }
+
+  const MASKS = [
+    (r, c) => (r + c) % 2 === 0, (r, c) => r % 2 === 0, (r, c) => c % 3 === 0, (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0, (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
+    (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0, (r, c) => ((((r + c) % 2) + ((r * c) % 3)) % 2) === 0
+  ];
+
+  function penalty(M, n) {
+    let s = 0;
+    const lines = [];
+    for (let r = 0; r < n; r++) lines.push(M[r].map(x => (x ? '1' : '0')).join(''));
+    for (let c = 0; c < n; c++) { let t = ''; for (let r = 0; r < n; r++) t += M[r][c] ? '1' : '0'; lines.push(t); }
+    for (const t of lines) {
+      let run = 1;
+      for (let i = 1; i <= t.length; i++) { if (i < t.length && t[i] === t[i - 1]) run++; else { if (run >= 5) s += 3 + (run - 5); run = 1; } }
+      for (const pat of ['10111010000', '00001011101']) { let i = -1; while ((i = t.indexOf(pat, i + 1)) >= 0) s += 40; }
+    }
+    for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) { const v = M[r][c]; if (v === M[r][c + 1] && v === M[r + 1][c] && v === M[r + 1][c + 1]) s += 3; }
+    let dark = 0; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (M[r][c]) dark++;
+    const total = n * n; s += (Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * 10;
+    return s;
+  }
+
+  function make(text, opts) {
+    text = String(text);
+    const p = plan(text); if (!p) return null;
+    if (opts && typeof opts.ecc === 'number' && opts.ecc >= 0 && opts.ecc <= 3 && dataCodewords(p.v, opts.ecc) * 8 >= 0) {
+      const need = 4 + countBits(p.mode) + dataBits(p.mode, text, p.bytes);
+      if (need <= dataCodewords(p.v, opts.ecc) * 8) p.lv = opts.ecc;
+    }
+    const v = p.v, n = 17 + 4 * v, bits = buildCodewords(text, p);
+    const M = Array.from({ length: n }, () => new Array(n).fill(false)), F = Array.from({ length: n }, () => new Array(n).fill(false));
+    const setF = (r, c, val) => { M[r][c] = val; F[r][c] = true; };
+    const finder = (r0, c0) => {
+      for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
+        const rr = r0 + r, cc = c0 + c; if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue;
+        const on = (r >= 0 && r <= 6 && (c === 0 || c === 6)) || (c >= 0 && c <= 6 && (r === 0 || r === 6)) || (r >= 2 && r <= 4 && c >= 2 && c <= 4);
+        setF(rr, cc, on);
+      }
+    };
+    finder(0, 0); finder(0, n - 7); finder(n - 7, 0);
+    for (let i = 8; i < n - 8; i++) { setF(6, i, i % 2 === 0); setF(i, 6, i % 2 === 0); }
+    if (v >= 2) { const a = ALIGN[v]; for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) setF(a + r, a + c, Math.max(Math.abs(r), Math.abs(c)) !== 1); }
+    for (let i = 0; i < 9; i++) { if (!F[8][i]) setF(8, i, false); if (!F[i][8]) setF(i, 8, false); }
+    for (let i = 0; i < 8; i++) setF(8, n - 1 - i, false);
+    for (let i = 0; i < 7; i++) setF(n - 1 - i, 8, false);
+    setF(n - 8, 8, true);
+    // وضع البيانات بشكل متعرج
+    let bi = 0, up = true;
+    for (let col = n - 1; col > 0; col -= 2) {
+      if (col === 6) col--;
+      for (let k = 0; k < n; k++) { const r = up ? n - 1 - k : k; for (let c = col; c > col - 2; c--) if (!F[r][c]) M[r][c] = bi < bits.length ? bits[bi++] === 1 : false; }
+      up = !up;
+    }
+    const fmt = (mask) => {
+      const data = (ECC_BITS[p.lv] << 3) | mask; let rem = data;
+      for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+      return ((data << 10) | rem) ^ 0x5412;
+    };
+    const apply = (mask) => {
+      const A = M.map(row => row.slice());
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (!F[r][c] && MASKS[mask](r, c)) A[r][c] = !A[r][c];
+      const bitsF = fmt(mask), gb = i => ((bitsF >>> i) & 1) !== 0;
+      for (let i = 0; i <= 5; i++) A[i][8] = gb(i);
+      A[7][8] = gb(6); A[8][8] = gb(7); A[8][7] = gb(8);
+      for (let i = 9; i < 15; i++) A[8][14 - i] = gb(i);
+      for (let i = 0; i < 8; i++) A[8][n - 1 - i] = gb(i);
+      for (let i = 8; i < 15; i++) A[n - 15 + i][8] = gb(i);
+      A[n - 8][8] = true;
+      return A;
+    };
+    let best = null, bestScore = Infinity, bestMask = 0;
+    for (let m = 0; m < 8; m++) { const A = apply(m), sc = penalty(A, n); if (sc < bestScore) { bestScore = sc; best = A; bestMask = m; } }
+    return { size: n, modules: best, version: v, ecc: ECC_NAMES[p.lv], mask: bestMask, mode: p.mode };
+  }
+  return { make, plan };
+})();
+if (typeof module !== 'undefined') module.exports = QRGen;
+
+// ===== البحث بالرموز: الرمز الداخلي، رموز المصنع، وصيغة ALZ:رقم القديمة =====
+const normCode = v => String(v ?? '').trim().toLowerCase();
+function hasExt(it) { return Array.isArray(it.extCodes) && it.extCodes.length > 0; }
+function itemCodeMatches(it, q) {
+  if (!q) return true;
+  if (q === 'alz:' + it.id) return true;
+  return hasExt(it) && it.extCodes.some(x => normCode(x).includes(q));
+}
+function findItemByCode(code) {
+  const c = normCode(code); if (!c) return null;
+  const m = /^alz:(\d+)$/.exec(c);
+  if (m) { const it = items.find(i => String(i.id) === m[1]); if (it) return it; }
+  return items.find(i => normCode(i.barcode) === c) || items.find(i => hasExt(i) && i.extCodes.some(x => normCode(x) === c)) || null;
+}
+
+// يصحّح الرموز الداخلية المكررة: الصنف الأقدم (الرقم الأصغر) يحتفظ برمزه، وتُعطى البقية رموزاً جديدة
+function fixDuplicateBarcodes(list) {
+  const seen = new Set(); let max = 1000, changed = 0;
+  for (const i of list) { const m = /^ZHR-(\d+)$/i.exec(String(i.barcode || '')); if (m) max = Math.max(max, Number(m[1])); }
+  [...list].sort((a, b) => Number(a.id) - Number(b.id)).forEach(it => {
+    const c = normCode(it.barcode); if (!c) return;
+    if (seen.has(c)) { max++; it.barcode = 'ZHR-' + max; changed++; seen.add(normCode(it.barcode)); } else seen.add(c);
+  });
+  return changed;
+}
+
+let labelSingleId = null;
+function openLabelModal(id = null) {
+  labelSingleId = id;
+  document.getElementById('labelOneOpt').style.display = id ? '' : 'none';
+  document.getElementById('labelScope').value = id ? 'ONE' : 'NOQR';
+  document.getElementById('labelType').value = 'qr';
+  onLabelTypeChange();
+  document.getElementById('labelModal').classList.add('active');
+}
+function onLabelTypeChange() {
+  const t = document.getElementById('labelType').value;
+  document.getElementById('labelQrOpts').style.display = t === 'qr' ? '' : 'none';
+  document.getElementById('labelHelp').textContent = t === 'qr'
+    ? 'يُنشئ ملف PDF بحجم A4 فيه ملصقات QR صغيرة (حوالي 72 في الصفحة). اسم الصنف مكتوب بجانب كل مربع منقّط: اقطع المربع المنقّط فقط والصقه على المنتج. عند الطباعة اختر الحجم الفعلي 100% (Actual size) دون "ملاءمة الصفحة".'
+    : 'يُنشئ ملف PDF بحجم A4 فيه 24 ملصق باركود خطي في الصفحة (3×8). اطبعه بالحجم الفعلي 100% ثم قصّ الملصقات والصقها.';
+  document.getElementById('labelShowName').parentElement.style.display = '';
+  updateLabelInfo();
+}
+function updateLabelInfo() {
+  const info = document.getElementById('labelInfo'); if (!info) return;
+  const list = labelItemsList(), copies = Math.max(1, Math.floor(Number(document.getElementById('labelCopies').value) || 1));
+  info.textContent = 'عدد الأصناف المطابقة: ' + list.length + ' • عدد الملصقات: ' + (list.length * copies);
+}
+function labelItemsList() {
+  const scope = document.getElementById('labelScope').value;
+  if (scope === 'ONE') return items.filter(i => i.id === labelSingleId);
+  let list = getFilteredItems();
+  if (scope === 'NOQR') list = list.filter(i => !hasExt(i));
+  if (scope === 'INSTOCK') list = list.filter(i => qtyNum(i.quantity) > 0);
+  return list;
+}
+function renderLabelPages(list, copies, showName, showPrice) {
+  const W = 2480, H = 3508, cols = 3, rows = 8, mx = 60, my = 60;
+  const cw = (W - 2 * mx) / cols, ch = (H - 2 * my) / rows, perPage = cols * rows;
+  const labels = []; list.forEach(it => { for (let k = 0; k < copies; k++) labels.push(it); });
+  const pages = [];
+  for (let p = 0; p * perPage < labels.length; p++) {
+    const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+    const c = canvas.getContext('2d', { alpha: false }); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+    c.textBaseline = 'middle'; c.direction = 'rtl';
+    labels.slice(p * perPage, (p + 1) * perPage).forEach((it, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const x0 = mx + col * cw, y0 = my + row * ch;
+      c.strokeStyle = '#bbb'; c.lineWidth = 2; c.setLineDash([12, 10]); c.strokeRect(x0 + 4, y0 + 4, cw - 8, ch - 8); c.setLineDash([]);
+      const code = String(it.barcode || '');
+      let y = y0 + 38;
+      c.fillStyle = '#111'; c.textAlign = 'center';
+      if (showName) { c.font = 'bold 40px Arial, Tahoma, sans-serif'; c.fillText(it.name, x0 + cw / 2, y, cw - 40); y += 44; }
+      const mods = code128Modules(code), avail = cw - 70;
+      const mw = mods ? Math.max(2, Math.min(6, Math.floor(avail / mods))) : 0;
+      const barH = showName ? 140 : 180;
+      if (mods) { const bw = mods * mw; drawCode128(c, code, x0 + (cw - bw) / 2, y + 6, barH, mw); }
+      y += barH + 34;
+      c.font = '34px Arial, sans-serif'; c.fillText(mods ? code : 'الباركود غير صالح', x0 + cw / 2, y, cw - 40);
+      if (showPrice) { y += 52; c.font = 'bold 46px Arial, Tahoma, sans-serif'; c.fillText(money(roundSellPrice(it.sellPrice)) + ' ج.س', x0 + cw / 2, y, cw - 40); }
+    });
+    pages.push({ bytes: dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.92)), w: W, h: H });
+    canvas.width = 1; canvas.height = 1;
+  }
+  return pages;
+}
+// ملصقات QR صغيرة: كل ملصق = مربع منقّط للقص (رمز QR + هامش أبيض) واسم الصنف بجانبه للتعرّف
+function renderQrLabelPages(list, copies, sizeMm, showName, showPrice) {
+  const W = 2480, H = 3508, PX_MM = 300 / 25.4, mx = 70, my = 70;
+  const labels = []; let skipped = 0;
+  for (const it of list) {
+    const q = QRGen.make(String(it.barcode || ''));
+    if (!q) { skipped++; continue; }
+    for (let k = 0; k < copies; k++) labels.push({ it, q });
+  }
+  if (!labels.length) return { pages: [], perPage: 0, skipped, count: 0 };
+  const TW = 340, GAP = 16, MR = 20;
+  const dim = q => { const mp = Math.max(3, Math.round(sizeMm * PX_MM / q.size)); return { mp, qr: mp * q.size, pad: mp * 3 }; };
+  const maxBox = Math.max(...labels.map(l => { const d = dim(l.q); return d.qr + 2 * d.pad; }));
+  const cellW = TW + GAP + maxBox + MR, cellH = maxBox + 24;
+  const cols = Math.max(1, Math.floor((W - 2 * mx) / cellW)), rows = Math.max(1, Math.floor((H - 2 * my) / cellH)), perPage = cols * rows;
+  const pages = [];
+  for (let p = 0; p * perPage < labels.length; p++) {
+    const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+    const c = canvas.getContext('2d', { alpha: false }); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+    c.textBaseline = 'middle';
+    labels.slice(p * perPage, (p + 1) * perPage).forEach(({ it, q }, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const x0 = mx + col * cellW, y0 = my + row * cellH;
+      const d = dim(q), box = d.qr + 2 * d.pad;
+      const bx = x0 + cellW - MR - box, by = y0 + 12;
+      c.strokeStyle = '#8a8a8a'; c.lineWidth = 2; c.setLineDash([8, 6]); c.strokeRect(bx, by, box, box); c.setLineDash([]);
+      c.fillStyle = '#000';
+      const qx = bx + d.pad, qy = by + d.pad;
+      for (let r = 0; r < q.size; r++) for (let cc = 0; cc < q.size; cc++) if (q.modules[r][cc]) c.fillRect(qx + cc * d.mp, qy + r * d.mp, d.mp, d.mp);
+      // النص بجانب المربع
+      c.direction = 'rtl'; c.textAlign = 'right'; c.fillStyle = '#111';
+      const tx = bx - GAP; const lines = [];
+      if (showName) {
+        c.font = 'bold 27px Arial, Tahoma, sans-serif';
+        const words = String(it.name).split(/\s+/).filter(Boolean); let cur = '';
+        for (const w of words) { const t = cur ? cur + ' ' + w : w; if (c.measureText(t).width <= TW) cur = t; else { if (cur) lines.push(cur); cur = w; } }
+        if (cur) lines.push(cur);
+        if (lines.length > 2) { lines.length = 2; let l = lines[1]; while (l.length > 1 && c.measureText(l + '…').width > TW) l = l.slice(0, -1); lines[1] = l + '…'; }
+      }
+      const info = [showPrice ? money(roundSellPrice(it.sellPrice)) + ' ج.س' : '', it.barcode].filter(Boolean).join('  •  ');
+      const total = lines.length * 34 + 30; let ty = by + box / 2 - total / 2 + 17;
+      c.font = 'bold 27px Arial, Tahoma, sans-serif'; lines.forEach(l => { c.fillText(l, tx, ty, TW); ty += 34; });
+      c.font = '23px Arial, sans-serif'; c.fillStyle = '#444'; c.fillText(info, tx, ty + 4, TW);
+    });
+    pages.push({ bytes: dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.95)), w: W, h: H });
+    canvas.width = 1; canvas.height = 1;
+  }
+  return { pages, perPage, skipped, count: labels.length };
+}
+async function generateLabelsPDF() {
+  const info = document.getElementById('labelInfo'), btn = document.getElementById('labelGoBtn');
+  const type = document.getElementById('labelType').value;
+  const copies = Math.max(1, Math.min(50, Math.floor(Number(document.getElementById('labelCopies').value) || 1)));
+  let list = labelItemsList();
+  if (!list.length) { info.textContent = 'لا توجد أصناف مطابقة لطباعتها.'; return; }
+  const approx = list.length * copies;
+  if (approx > 1500 && !confirm('سيتم إنشاء نحو ' + approx + ' ملصقاً. قد يستغرق ذلك وقتاً. هل تتابع؟')) return;
+  btn.disabled = true; info.textContent = 'جارٍ إنشاء الملصقات...';
+  await new Promise(r => setTimeout(r, 50));
+  try {
+    const showName = document.getElementById('labelShowName').checked, showPrice = document.getElementById('labelShowPrice').checked;
+    let pages, perPage, count, skipped = 0, assigned = 0;
+    if (type === 'qr') {
+      for (const it of list) if (!String(it.barcode || '').trim()) { it.barcode = nextBarcode(); assigned++; }
+      const dupFixed = fixDuplicateBarcodes(items);
+      if (assigned || dupFixed) saveToStorage();
+      const r = renderQrLabelPages(list, copies, Number(document.getElementById('labelQrSize').value) || 10, showName, showPrice);
+      pages = r.pages; perPage = r.perPage; count = r.count; skipped = r.skipped;
+    } else {
+      const bad = list.filter(i => !code128Widths(i.barcode || '')); list = list.filter(i => code128Widths(i.barcode || ''));
+      skipped = bad.length; perPage = 24; count = list.length * copies;
+      pages = list.length ? renderLabelPages(list, copies, showName, showPrice) : [];
+    }
+    if (!pages.length) { info.textContent = 'لا توجد أصناف بباركود صالح لطباعتها.'; btn.disabled = false; return; }
+    const blob = jpegPagesToPdf(pages);
+    const url = URL.createObjectURL(blob); const a = document.createElement('a');
+    a.href = url; a.download = 'AlzaherStore_Labels_' + new Date().toISOString().slice(0, 10) + '.pdf';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    info.textContent = 'تم إنشاء ' + count + ' ملصقاً في ' + pages.length + ' صفحة (' + perPage + ' في الصفحة).'
+      + (assigned ? ' أُنشئ رمز داخلي لـ' + assigned + ' صنف كان بلا رمز.' : '')
+      + (skipped ? ' تم تخطي ' + skipped + ' صنف رمزه غير صالح.' : '');
+  } catch (e) { info.textContent = 'تعذر إنشاء الملف: ' + (e.message || e); }
+  btn.disabled = false;
+}
+
 function closeModal(id) {
   document.getElementById(id).classList.remove('active');
 }
@@ -635,7 +1087,8 @@ function cleanImportedItems(arr) {
       quantity: String(raw.quantity ?? '0'),
       note: String(raw.note ?? ''),
       category: String(raw.category || 'قطع غيار عامة'),
-      barcode: String(raw.barcode ?? '')
+      barcode: String(raw.barcode ?? ''),
+      extCodes: Array.isArray(raw.extCodes) ? raw.extCodes.map(x => String(x).trim()).filter(Boolean) : []
     });
   }
   return out;
@@ -651,6 +1104,7 @@ function importData(event) {
       const isOld = Array.isArray(data);
       if (!isOld && !(data && data.app === 'AlzaherStore' && Array.isArray(data.items))) throw new Error('bad');
       const newItems = cleanImportedItems(isOld ? data : data.items);
+      const fixedN = fixDuplicateBarcodes(newItems);
       if (!newItems.length) return alert('الملف لا يحتوي على أصناف صالحة. لم يتم أي تغيير.');
       const msg = 'سيتم استبدال البيانات الحالية بـ ' + newItems.length + ' صنف' + (isOld ? '' : ' و' + (data.sales || []).length + ' فاتورة') + '.\nسيتم حفظ نسخة من بياناتك الحالية قبل الاستبدال. المتابعة؟';
       if (!confirm(msg)) return;
@@ -663,7 +1117,7 @@ function importData(event) {
         if (Number.isFinite(Number(data.saleCounter))) localStorage.setItem('alzaher_sale_counter_v1', String(Number(data.saleCounter)));
       }
       saveToStorage();
-      alert('تم استيراد ' + newItems.length + ' صنف بنجاح. سيُعاد تشغيل الصفحة.');
+      alert('تم استيراد ' + newItems.length + ' صنف بنجاح.' + (fixedN ? '\nتم تصحيح ' + fixedN + ' رمز داخلي مكرر (كان أكثر من صنف يحمل الرمز نفسه).' : '') + '\nسيُعاد تشغيل الصفحة.');
       location.reload();
     } catch {
       alert('صيغة الملف غير صالحة. لم يتم أي تغيير.');
@@ -683,6 +1137,29 @@ const saleNum = v => { const n=Number(v); return Number.isFinite(n)?n:0; };
 const qtyNum = v => { const normalized=String(v??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^0-9.\-]/g,''); const n=parseFloat(normalized); return Number.isFinite(n)?n:0; };
 // كل الأسعار والمبالغ مخزنة بالألف جنيه (18 = 18,000 ج.س) وتُعرض كاملة بالجنيه
 const money = n => Math.round(saleNum(n)*1000).toLocaleString('en-US');
+
+// ===== مسودة الفاتورة: تبقى محفوظة عند الخروج من التطبيق أو إعادة تحميله =====
+const DRAFT_KEY='alzaher_draft_sale_v1';
+let draftReady=false;
+function saveSaleDraft(){try{
+ if(!draftReady)return;
+ if(!saleCart.length){localStorage.removeItem(DRAFT_KEY);return;}
+ const g=id=>document.getElementById(id).value;
+ localStorage.setItem(DRAFT_KEY,JSON.stringify({cart:saleCart,currentSaleId,invoiceNo:g('saleInvoiceNo'),customer:g('saleCustomer'),discount:g('saleDiscount'),discountType:g('saleDiscountType'),payment:g('salePaymentMethod'),paid:g('salePaid'),at:Date.now()}));
+}catch(e){}}
+function restoreSaleDraft(){try{
+ const d=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null');if(!d||!Array.isArray(d.cart)||!d.cart.length)return;
+ saleCart=d.cart.map(x=>{const it=items.find(i=>i.id===x.itemId);return {...x,available:it?qtyNum(it.quantity):x.available};}).filter(x=>items.some(i=>i.id===x.itemId)&&x.available>0).map(x=>({...x,qty:Math.min(x.qty,x.available)}));
+ if(!saleCart.length)return;
+ currentSaleId=d.currentSaleId||null;
+ const set=(id,v)=>{const el=document.getElementById(id);if(el&&v!==undefined&&v!==null)el.value=v;};
+ set('saleInvoiceNo',d.invoiceNo||nextInvoiceNo());set('saleCustomer',d.customer);set('saleDiscount',d.discount);set('saleDiscountType',d.discountType);set('salePaymentMethod',d.payment);set('salePaid',d.paid);
+ renderSaleCart();
+}catch(e){}}
+document.addEventListener('input',e=>{if(e.target&&e.target.closest&&e.target.closest('#salesPage'))saveSaleDraft();});
+document.addEventListener('change',e=>{if(e.target&&e.target.closest&&e.target.closest('#salesPage'))saveSaleDraft();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveSaleDraft();});
+window.addEventListener('pagehide',saveSaleDraft);
 function nextInvoiceNo(){return 'AZ-'+String(saleCounter+1).padStart(6,'0');}
 function switchPage(page){document.getElementById('inventoryPage').classList.toggle('active',page==='inventory');document.getElementById('salesPage').classList.toggle('active',page==='sales');document.getElementById('inventoryTab').className='btn '+(page==='inventory'?'btn-primary':'btn-outline');document.getElementById('salesTab').className='btn '+(page==='sales'?'btn-primary':'btn-outline');if(page==='inventory'&&inventoryNeedsRender){renderItems();inventoryNeedsRender=false;}if(page==='sales'){if(!document.getElementById('saleInvoiceNo').value)document.getElementById('saleInvoiceNo').value=nextInvoiceNo();searchSaleItems();renderSaleCart();}}
 let saleResultsLimit=80;
@@ -693,7 +1170,7 @@ function searchSaleItems(){
  const input=document.getElementById('saleSearch');if(!input)return;
  const q=input.value.trim().toLowerCase();const box=document.getElementById('saleResults');const hint=document.getElementById('saleResultsHint');
  const found=[];
- for(const i of items){const name=String(i.name||'').toLowerCase();const barcode=String(i.barcode||'').toLowerCase();if(!q||name.includes(q)||barcode.includes(q))found.push(i);}
+ for(const i of items){const name=String(i.name||'').toLowerCase();const barcode=String(i.barcode||'').toLowerCase();if(!q||name.includes(q)||barcode.includes(q)||itemCodeMatches(i,q))found.push(i);}
  if(hint)hint.textContent=q?`نتائج البحث: ${found.length} صنف`:`جميع الأصناف: ${found.length} صنف — ابحث بالاسم أو الباركود لتصفية القائمة`;
  const visible=found.slice(0,saleResultsLimit);const previousScrollTop=box.scrollTop;window.saleFilteredCount=found.length;
  box.innerHTML=visible.map(i=>`<div class="sales-result"><div><b>${escapeSale(i.name)}</b><small>المتوفر: ${qtyNum(i.quantity)} ${escapeSale(i.note||'')} • ${escapeSale(i.barcode||'')}</small></div><div><b>${money(roundSellPrice(i.sellPrice))} ج.س</b><button class="btn btn-primary" style="margin-right:5px;padding:7px" onclick="addSaleItem(${Number(i.id)})">إضافة</button></div></div>`).join('')||'<p class="sales-hint">لا توجد نتائج مطابقة</p>';
@@ -702,12 +1179,12 @@ function searchSaleItems(){
 }
 
 function escapeSale(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function addSaleByBarcode(code){const item=items.find(i=>String(i.barcode||'').toLowerCase()===String(code).toLowerCase());if(item){addSaleItem(item.id);document.getElementById('saleSearch').value='';searchSaleItems();}else{searchSaleItems();alert('لم يتم العثور على صنف بهذا الباركود.');}}
+function addSaleByBarcode(code){const item=findItemByCode(code);if(item){addSaleItem(item.id);document.getElementById('saleSearch').value='';searchSaleItems();}else{searchSaleItems();alert('لم يتم العثور على صنف بهذا الرمز.\nاربطه بصنف: إدارة المخزون ← تعديل الصنف ← 📷 مسح بجانب رمز المصنع.');}}
 function addSaleItem(id){const item=items.find(i=>i.id===id);if(!item)return;const price=roundSellPrice(item.sellPrice);if(price<=0){alert('سعر بيع هذا الصنف صفر. حدّث سعره من إدارة المخزون قبل البيع.');return;}const available=qtyNum(item.quantity);if(available<=0){alert('هذا الصنف غير متوفر في المخزون.');return;}let line=saleCart.find(x=>x.itemId===id);if(line){if(line.qty+1>available){alert('الكمية المطلوبة تتجاوز المتوفر.');return;}line.qty++;}else saleCart.push({itemId:id,name:item.name,barcode:item.barcode||'',price,buyPrice:saleNum(item.buyPrice),qty:1,available,note:item.note||''});renderSaleCart();}
 function updateSaleQty(id,value){const line=saleCart.find(x=>x.itemId===id);if(!line)return;const q=Math.floor(saleNum(value));if(q<1){saleCart=saleCart.filter(x=>x.itemId!==id);}else if(q>line.available){alert('الكمية أكبر من المتوفر ('+line.available+').');}else line.qty=q;renderSaleCart();}
 function removeSaleItem(id){saleCart=saleCart.filter(x=>x.itemId!==id);renderSaleCart();}
 function saleTotals(){const subtotal=saleCart.reduce((a,x)=>a+x.price*x.qty,0);const raw=saleNum(document.getElementById('saleDiscount').value);const discount=Math.min(subtotal,Math.max(0,document.getElementById('saleDiscountType').value==='percent'?subtotal*raw/100:raw/1000));const total=Math.max(0,subtotal-discount);const paidField=document.getElementById('salePaid').value;const paid=paidField===''?total:Math.max(0,Math.min(total,saleNum(paidField)/1000));const profitBefore=saleCart.reduce((a,x)=>a+(x.price-x.buyPrice)*x.qty,0);return {subtotal,discount,total,paid,due:total-paid,profit:subtotal?profitBefore*(total/subtotal):0};}
-function renderSaleCart(){const countEl=document.getElementById('saleCartCount');if(countEl)countEl.textContent=saleCart.reduce((n,x)=>n+x.qty,0);const body=document.getElementById('saleCartBody');body.innerHTML=saleCart.length?saleCart.map(x=>`<tr><td>${escapeSale(x.name)}<small style="display:block;color:#64748b">${escapeSale(x.note)}</small></td><td>${money(x.price)}</td><td><input aria-label="الكمية" type="number" min="1" max="${x.available}" value="${x.qty}" onchange="updateSaleQty(${x.itemId},this.value)"></td><td>${money(x.price*x.qty)}</td><td class="no-print"><button class="btn btn-danger" style="padding:5px" onclick="removeSaleItem(${x.itemId})">×</button></td></tr>`).join(''):'<tr><td colspan="5">لم تتم إضافة أصناف بعد</td></tr>';const t=saleTotals();for(const [id,val] of Object.entries({saleSubtotal:t.subtotal,saleDiscountValue:t.discount,saleGrand:t.total,salePaidValue:t.paid,saleDue:t.due,saleProfit:t.profit}))document.getElementById(id).textContent=money(val);}
+function renderSaleCart(){const countEl=document.getElementById('saleCartCount');if(countEl)countEl.textContent=saleCart.reduce((n,x)=>n+x.qty,0);const body=document.getElementById('saleCartBody');body.innerHTML=saleCart.length?saleCart.map(x=>`<tr><td>${escapeSale(x.name)}<small style="display:block;color:#64748b">${escapeSale(x.note)}</small></td><td>${money(x.price)}</td><td><input aria-label="الكمية" type="number" min="1" max="${x.available}" value="${x.qty}" onchange="updateSaleQty(${x.itemId},this.value)"></td><td>${money(x.price*x.qty)}</td><td class="no-print"><button class="btn btn-danger" style="padding:5px" onclick="removeSaleItem(${x.itemId})">×</button></td></tr>`).join(''):'<tr><td colspan="5">لم تتم إضافة أصناف بعد</td></tr>';const t=saleTotals();for(const [id,val] of Object.entries({saleSubtotal:t.subtotal,saleDiscountValue:t.discount,saleGrand:t.total,salePaidValue:t.paid,saleDue:t.due,saleProfit:t.profit}))document.getElementById(id).textContent=money(val);saveSaleDraft();}
 function clearSale(){if(saleCart.length&&!confirm('مسح محتويات الفاتورة الحالية؟'))return;saleCart=[];currentSaleId=null;document.getElementById('saleCustomer').value='';document.getElementById('saleDiscount').value='0';document.getElementById('salePaid').value='';document.getElementById('saleInvoiceNo').value=nextInvoiceNo();renderSaleCart();}
 function snapshotSale(){const t=saleTotals();return {id:currentSaleId||('sale-'+Date.now()),invoiceNo:document.getElementById('saleInvoiceNo').value||nextInvoiceNo(),date:new Date().toISOString(),customer:document.getElementById('saleCustomer').value.trim(),paymentMethod:document.getElementById('salePaymentMethod').value,lines:saleCart.map(x=>({...x})),subtotal:t.subtotal,discount:t.discount,total:t.total,paid:t.paid,due:t.due,profit:t.profit,returnedLines:{}};}
 function completeSale(){if(!saleCart.length){alert('أضف صنفاً واحداً على الأقل.');return;}for(const line of saleCart){const item=items.find(i=>i.id===line.itemId);if(!item||qtyNum(item.quantity)<line.qty){alert('المخزون غير كافٍ للصنف: '+line.name+'؛ لم يتم اعتماد الفاتورة.');return;}}const sale=snapshotSale();if(!confirm('تأكيد الفاتورة '+sale.invoiceNo+' بإجمالي '+money(sale.total)+'؟ سيتم خصم الكميات من المخزون.'))return;
@@ -737,7 +1214,7 @@ async function ensureJsPDF(){
 let LOGO_IMG=null;
 function ensureLogo(){return new Promise(res=>{if(LOGO_IMG)return res(LOGO_IMG);const im=new Image();im.onload=()=>{LOGO_IMG=im;res(im);};im.onerror=()=>res(null);im.src='logo.png';});}
 ensureLogo();
-function invoiceCanvasPage(s,lines,pageIndex,pageCount){
+function invoiceCanvasPage(s,lines,pageIndex,pageCount,startNo){
  const W=1240,H=1754,canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
  const c=canvas.getContext('2d',{alpha:false});c.fillStyle='#fff';c.fillRect(0,0,W,H);c.fillStyle='#111';c.textBaseline='middle';
  const right=1170,left=70,center=620;
@@ -756,7 +1233,7 @@ function invoiceCanvasPage(s,lines,pageIndex,pageCount){
   txt('التاريخ: '+new Date(s.date||Date.now()).toLocaleDateString('en-CA'),left,112,27,'left','bold','#111',470);
   line(left,245,right,245,5,'#222');
  } else {txt('فاتورة رقم: '+s.invoiceNo+' — متابعة',right,90,28,'right','bold');line(left,145,right,145,4,'#222');}
- const top=pageIndex===0?275:190, rowH=58;
+ const top=pageIndex===0?275:190, rowH=ROW_H;
  const edges=[right,1090,525,390,220,left];
  c.fillStyle='#eeeeee';c.fillRect(left,top,right-left,rowH);
  for(let i=0;i<edges.length-1;i++){line(edges[i],top,edges[i],top+rowH+lines.length*rowH,2,'#555');}
@@ -764,7 +1241,7 @@ function invoiceCanvasPage(s,lines,pageIndex,pageCount){
  const heads=['م','الصنف','الكمية','السعر','الإجمالي'];
  for(let i=0;i<heads.length;i++)cellText(heads[i],edges[i+1],edges[i],top+rowH/2,25,true);
  lines.forEach((x,i)=>{
-  const y=top+rowH*(i+1), vals=[String((pageIndex*10)+i+1),x.name,String(x.qty),money(x.price),money(Number(x.qty)*Number(x.price))];
+  const y=top+rowH*(i+1), vals=[String(startNo+i+1),x.name,String(x.qty),money(x.price),money(Number(x.qty)*Number(x.price))];
   for(let j=0;j<vals.length;j++)cellText(vals[j],edges[j+1],edges[j],y+rowH/2,j===1?23:24,j===4);
   line(left,y+rowH,right,y+rowH,2,'#777');
  });
@@ -786,7 +1263,7 @@ function invoiceCanvasPage(s,lines,pageIndex,pageCount){
   });
   txt('طريقة الدفع: '+(s.paymentMethod||'نقداً'),labelRight,ty+8,24,'right');
   txt('جميع المبالغ بالجنيه السوداني (ج.س)',labelRight,ty+48,22,'right','bold','#444');
-  txt('شكراً لتعاملكم معنا',center,1515,40,'center','bold','#183b68');
+  txt('شكراً لتعاملكم معنا',center,H-150,36,'center','bold','#183b68');
   line(left,H-90,right,H-90,3,'#222');
   txt('محلات الزاهر للزيوت وإسبيرات السيارات والدراجات النارية',center,H-52,19,'center','normal','#555');
  }else{
@@ -819,12 +1296,29 @@ function jpegPagesToPdf(pages) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 function dataUrlToBytes(u) { const b = atob(u.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+
+const ROW_H=52;
+// توزيع الأصناف على الصفحات: تُملأ كل صفحة قدر الإمكان، وتحتفظ الصفحة الأخيرة بمساحة لملخص الحساب
+function invoiceLayout(n){
+ const H=1754,rows=(top,bottom)=>Math.max(1,Math.floor((bottom-top-ROW_H)/ROW_H));
+ const capFirst=rows(275,H-110),capCont=rows(190,H-110);
+ const lastFirst=rows(275,H-170-470),lastCont=rows(190,H-170-470);
+ const out=[];let left=n,first=true;
+ while(left>0){
+  const cap=first?capFirst:capCont,capLast=first?lastFirst:lastCont;
+  if(left<=capLast){out.push(left);left=0;}
+  else if(left<=cap){const take=Math.max(1,left-3);out.push(take);left-=take;}
+  else{out.push(cap);left-=cap;}
+  first=false;
+ }
+ return out;
+}
 async function buildInvoicePDFBlob(s){
  if(!s||!Array.isArray(s.lines)||!s.lines.length)throw new Error('الفاتورة لا تحتوي على أصناف.');
  await ensureLogo();
- const perPage=10,pageCount=Math.ceil(s.lines.length/perPage),pages=[];
+ const sizes=invoiceLayout(s.lines.length),pageCount=sizes.length,pages=[];let off=0;
  for(let page=0;page<pageCount;page++){
-  const subset=s.lines.slice(page*perPage,(page+1)*perPage);const canvas=invoiceCanvasPage(s,subset,page,pageCount);
+  const subset=s.lines.slice(off,off+sizes[page]);const canvas=invoiceCanvasPage(s,subset,page,pageCount,off);off+=sizes[page];
   pages.push({bytes:dataUrlToBytes(canvas.toDataURL('image/jpeg',0.94)),w:canvas.width,h:canvas.height});
   canvas.width=1;canvas.height=1;
  }
@@ -858,7 +1352,8 @@ if(!localStorage.getItem('alzaher_items_v1'))localStorage.setItem('alzaher_items
 document.getElementById('saleInvoiceNo').value=nextInvoiceNo();
 const saleResultsBox=document.getElementById('saleResults');if(saleResultsBox)saleResultsBox.addEventListener('scroll',()=>{if(saleResultsBox.scrollTop+saleResultsBox.clientHeight>=saleResultsBox.scrollHeight-100){const count=window.saleFilteredCount||0;if(saleResultsLimit<count){saleResultsLimit=Math.min(count,saleResultsLimit+80);searchSaleItems();}}});
 switchPage('sales');
-updateHeader(); updateRoundBtn(); checkBackupReminder();
+updateHeader(); updateRoundBtn(); checkBackupReminder(); restoreSaleDraft(); draftReady=true;
+{ const fx = fixDuplicateBarcodes(items); if (fx) { saveToStorage(); setTimeout(() => alert('تم تصحيح ' + fx + ' رمز داخلي مكرر (كان أكثر من صنف يحمل الرمز نفسه). ملصقات هذه الأصناف تُطبع بالرموز الجديدة.'), 300); } }
 
 // ===== PWA =====
 let deferredInstall = null;
