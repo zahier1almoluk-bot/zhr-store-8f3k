@@ -635,30 +635,115 @@ function handleScanResult(decodedText) {
   }
 }
 let nativeScan = null;
-// ماسح مدمج في Chrome (BarcodeDetector) لا يحتاج أي مكتبة خارجية ويعمل بدون إنترنت
-async function startNativeScanner() {
+let _detCanvas = null;
+// يجرّب الكشف على الإطار كاملاً ثم على نوافذ مكبّرة ومعززة التباين (للملصقات الصغيرة 1 سم)
+async function detectDeep(detector, src, sw, sh, deep) {
+  let r = await detector.detect(src);
+  if (r && r.length && r[0].rawValue) return r[0].rawValue;
+  if (!deep) return null;
+  const cv = _detCanvas || (_detCanvas = document.createElement('canvas'));
+  const cx = cv.getContext('2d', { willReadFrequently: true });
+  const wins = [[0.6, 0.2, 0.2]];
+  for (const oy of [0, 0.25, 0.5]) for (const ox of [0, 0.25, 0.5]) wins.push([0.5, ox, oy]);
+  wins.push([0.35, 0.325, 0.325]);
+  for (const [sz, ox, oy] of wins) {
+    const w = Math.round(sw * sz), h = Math.round(sh * sz);
+    const k = Math.min(3, 1100 / Math.max(w, h));
+    cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+    cx.filter = 'grayscale(1) contrast(1.6)';
+    cx.drawImage(src, Math.round(sw * ox), Math.round(sh * oy), w, h, 0, 0, cv.width, cv.height);
+    cx.filter = 'none';
+    r = await detector.detect(cv);
+    if (r && r.length && r[0].rawValue) return r[0].rawValue;
+  }
+  return null;
+}
+async function makeDetector() {
   const formats = ['qr_code', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'codabar', 'data_matrix'];
   let supported = formats;
   try { const sup = await BarcodeDetector.getSupportedFormats(); supported = formats.filter(f => sup.includes(f)); } catch (_) {}
-  const detector = new BarcodeDetector({ formats: supported.length ? supported : undefined });
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  return new BarcodeDetector({ formats: supported.length ? supported : undefined });
+}
+// مسح صورة ثابتة (من الكاميرا الأصلية أو المعرض) — الأدق للملصقات الصغيرة
+async function scanImageFile(file) {
+  const msg = document.getElementById('scanMsg');
+  if (!file) return;
+  if (!('BarcodeDetector' in window)) { alert('هذا المتصفح لا يدعم قراءة الصور. استخدم Chrome.'); return; }
+  if (msg) msg.textContent = 'جارٍ تحليل الصورة...';
+  try {
+    const bmp = await createImageBitmap(file);
+    const det = await makeDetector();
+    const val = await detectDeep(det, bmp, bmp.width, bmp.height, true);
+    if (val) { handleScanResult(val); return; }
+    if (msg) msg.textContent = 'لم يُقرأ الرمز في الصورة. قرّب الهاتف أكثر (10–15 سم) وتأكد من التركيز ثم أعد التصوير.';
+  } catch (e) { if (msg) msg.textContent = 'تعذر تحليل الصورة.'; }
+}
+async function takeStillAndScan() {
+  const msg = document.getElementById('scanMsg');
+  if (!nativeScan) return;
+  if (msg) msg.textContent = 'جارٍ التقاط صورة عالية الدقة...';
+  try {
+    const track = nativeScan.stream.getVideoTracks()[0];
+    let src = null, w, h;
+    if (window.ImageCapture) {
+      try { const ic = new ImageCapture(track); const blob = await ic.takePhoto(); src = await createImageBitmap(blob); w = src.width; h = src.height; } catch (_) { src = null; }
+    }
+    if (!src) { src = nativeScan.video; w = src.videoWidth; h = src.videoHeight; }
+    const val = await detectDeep(nativeScan.detector, src, w, h, true);
+    if (val) { handleScanResult(val); return; }
+    if (msg) msg.textContent = 'لم يُقرأ الرمز. قرّب الهاتف قليلاً، انتظر التركيز، ثم أعد الضغط.';
+  } catch (e) { if (msg) msg.textContent = 'تعذر التقاط الصورة.'; }
+}
+// ماسح مدمج في Chrome (BarcodeDetector) لا يحتاج أي مكتبة خارجية ويعمل بدون إنترنت
+async function startNativeScanner() {
+  const detector = await makeDetector();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (_) {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  }
+  const track = stream.getVideoTracks()[0];
+  let caps = {};
+  try { caps = track.getCapabilities ? track.getCapabilities() : {}; } catch (_) {}
+  try { if (caps.focusMode && caps.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (_) {}
   const reader = document.getElementById('reader');
   reader.innerHTML = '';
   const video = document.createElement('video');
   video.setAttribute('playsinline', ''); video.muted = true; video.srcObject = stream;
   video.style.cssText = 'width:100%;border-radius:12px;background:#000';
   reader.appendChild(video);
+  const ctl = document.createElement('div');
+  ctl.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:8px';
+  let html = '';
+  if (caps.zoom) html += '<label style="font-size:13px">🔍 تكبير <input id="scanZoom" type="range" style="width:100%" min="' + caps.zoom.min + '" max="' + caps.zoom.max + '" step="' + (caps.zoom.step || 0.1) + '" value="' + (caps.zoom.min || 1) + '"></label>';
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  html += '<button type="button" class="btn btn-primary" style="flex:1" onclick="takeStillAndScan()">📸 التقاط ومسح بدقة عالية</button>';
+  if (caps.torch) html += '<button type="button" class="btn btn-outline" id="scanTorch" style="flex:1">🔦 إضاءة</button>';
+  html += '</div>';
+  html += '<label class="btn btn-outline" style="text-align:center;cursor:pointer">📷 تصوير بكاميرا الهاتف الأصلية<input type="file" accept="image/*" capture="environment" style="display:none" onchange="scanImageFile(this.files[0]);this.value=\'\'"></label>';
+  html += '<label class="btn btn-outline" style="text-align:center;cursor:pointer">🖼️ اختيار صورة من المعرض<input type="file" accept="image/*" style="display:none" onchange="scanImageFile(this.files[0]);this.value=\'\'"></label>';
+  html += '<div id="scanMsg" style="font-size:13px;color:#475569;min-height:18px">قرّب الهاتف نحو 10–15 سم من الرمز وانتظر ثانية ليضبط التركيز.</div>';
+  ctl.innerHTML = html;
+  reader.appendChild(ctl);
+  const z = document.getElementById('scanZoom');
+  if (z) z.oninput = () => { try { track.applyConstraints({ advanced: [{ zoom: Number(z.value) }] }); } catch (_) {} };
+  const tb = document.getElementById('scanTorch');
+  if (tb) { let on = false; tb.onclick = () => { on = !on; try { track.applyConstraints({ advanced: [{ torch: on }] }); } catch (_) {} tb.textContent = on ? '🔦 إطفاء' : '🔦 إضاءة'; }; }
   await video.play();
-  nativeScan = { stream, video, active: true };
+  nativeScan = { stream, video, detector, active: true };
+  let n = 0;
   const tick = async () => {
     if (!nativeScan || !nativeScan.active) return;
     try {
-      if (video.readyState >= 2) {
-        const codes = await detector.detect(video);
-        if (codes && codes.length && codes[0].rawValue) { handleScanResult(codes[0].rawValue); return; }
+      if (video.readyState >= 2 && video.videoWidth) {
+        n++;
+        const val = await detectDeep(detector, video, video.videoWidth, video.videoHeight, n % 3 === 0);
+        if (val) { handleScanResult(val); return; }
       }
     } catch (_) {}
-    setTimeout(tick, 150);
+    setTimeout(tick, 120);
   };
   tick();
 }
