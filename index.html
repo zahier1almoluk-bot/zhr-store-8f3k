@@ -661,12 +661,11 @@ async function detectDeep(detector, src, sw, sh, deep) {
   if (!deep) return null;
   const cv = _detCanvas || (_detCanvas = document.createElement('canvas'));
   const cx = cv.getContext('2d', { willReadFrequently: true });
-  const wins = [[0.6, 0.2, 0.2]];
-  for (const oy of [0, 0.25, 0.5]) for (const ox of [0, 0.25, 0.5]) wins.push([0.5, ox, oy]);
-  wins.push([0.35, 0.325, 0.325]);
+  const wins = [[0.6, 0.2, 0.2], [0.35, 0.325, 0.325], [0.5, 0.25, 0.25], [0.5, 0, 0.25], [0.5, 0.5, 0.25]];
+  if (deep === 'full') { for (const oy of [0, 0.25, 0.5]) for (const ox of [0, 0.25, 0.5]) wins.push([0.5, ox, oy]); }
   for (const [sz, ox, oy] of wins) {
     const w = Math.round(sw * sz), h = Math.round(sh * sz);
-    const k = Math.min(3, 1100 / Math.max(w, h));
+    const k = Math.min(3, (deep === 'full' ? 1100 : 800) / Math.max(w, h));
     cv.width = Math.round(w * k); cv.height = Math.round(h * k);
     cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
     cx.filter = 'grayscale(1) contrast(1.6)';
@@ -692,7 +691,7 @@ async function scanImageFile(file) {
   try {
     const bmp = await createImageBitmap(file);
     const det = await makeDetector();
-    const val = await detectDeep(det, bmp, bmp.width, bmp.height, true);
+    const val = await detectDeep(det, bmp, bmp.width, bmp.height, 'full');
     if (val) { handleScanResult(val); return; }
     scanStatus('❌ لم يتمكن التطبيق من قراءة أي رمز في هذه الصورة. قرّب الهاتف أكثر (10–15 سم) وتأكد أن الرمز واضح وحاد ثم أعد التصوير.', true);
   } catch (e) { scanStatus('❌ تعذر تحليل الصورة.', true); }
@@ -708,7 +707,7 @@ async function takeStillAndScan() {
       try { const ic = new ImageCapture(track); const blob = await ic.takePhoto(); src = await createImageBitmap(blob); w = src.width; h = src.height; } catch (_) { src = null; }
     }
     if (!src) { src = nativeScan.video; w = src.videoWidth; h = src.videoHeight; }
-    const val = await detectDeep(nativeScan.detector, src, w, h, true);
+    const val = await detectDeep(nativeScan.detector, src, w, h, 'full');
     if (val) { handleScanResult(val); return; }
     scanStatus('❌ لم يُقرأ أي رمز. قرّب الهاتف قليلاً، انتظر التركيز، ثم أعد الضغط.', true);
   } catch (e) { scanStatus('❌ تعذر التقاط الصورة.', true); }
@@ -718,7 +717,7 @@ async function startNativeScanner() {
   const detector = await makeDetector();
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
   } catch (_) {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
   }
@@ -742,6 +741,7 @@ async function startNativeScanner() {
   html += '</div>';
   html += '<label class="btn btn-outline" style="text-align:center;cursor:pointer">📷 تصوير بكاميرا الهاتف الأصلية<input type="file" accept="image/*" capture="environment" style="display:none" onchange="scanImageFile(this.files[0]);this.value=\'\'"></label>';
   html += '<label class="btn btn-outline" style="text-align:center;cursor:pointer">🖼️ اختيار صورة من المعرض<input type="file" accept="image/*" style="display:none" onchange="scanImageFile(this.files[0]);this.value=\'\'"></label>';
+  html += '<div style="display:flex;gap:8px"><input id="scanManual" placeholder="أو اكتب الرقم المطبوع تحت الرمز (مثال AA171023)" style="flex:1;min-width:0"><button type="button" class="btn btn-success" onclick="const v=document.getElementById(\'scanManual\').value.trim();if(v)handleScanResult(v)">موافق</button></div>';
   html += '<div id="scanMsg" style="font-size:13px;color:#475569;min-height:18px">قرّب الهاتف نحو 10–15 سم من الرمز وانتظر ثانية ليضبط التركيز.</div>';
   ctl.innerHTML = html;
   reader.appendChild(ctl);
@@ -760,11 +760,11 @@ async function startNativeScanner() {
       if (video.readyState >= 2 && video.videoWidth) {
         n++;
         if (n % 8 === 0) { const m = document.getElementById('scanMsg'); if (m) m.textContent = '🔎 الكاميرا تعمل — جارٍ البحث عن رمز... (' + n + ' لقطة). قرّب 10–15 سم وثبّت الهاتف.'; }
-        const val = await detectDeep(detector, video, video.videoWidth, video.videoHeight, n % 3 === 0);
+        const val = await detectDeep(detector, video, video.videoWidth, video.videoHeight, n % 6 === 0);
         if (val) { handleScanResult(val); return; }
       }
     } catch (e) { window.__scanErr = String(e && e.message || e); const m = document.getElementById('scanMsg'); if (m) m.textContent = '⚠️ خطأ في القارئ: ' + window.__scanErr + ' | الصيغ المدعومة: ' + (window.__supFormats || 'غير معروفة'); }
-    setTimeout(tick, 120);
+    setTimeout(tick, 30);
   };
   tick();
 }
