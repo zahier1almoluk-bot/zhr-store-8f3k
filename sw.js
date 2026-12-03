@@ -1,6 +1,6 @@
 // Service Worker — محلات الزاهر
 // عند تعديل أي ملف من ملفات التطبيق غيّر رقم النسخة ليصل التحديث للمستخدمين.
-const VERSION = 'alzaher-v13';
+const VERSION = 'alzaher-v14';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './logo.png', './icon-512.png', './icon-maskable-512.png'];
 // مكتبات خارجية تُخزَّن مؤقتاً أول مرة يعمل فيها التطبيق بالإنترنت لتعمل بعدها بدونه
 const LIBS = [

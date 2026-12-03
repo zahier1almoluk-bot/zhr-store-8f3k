@@ -605,8 +605,11 @@ function loadScriptChain(urls, test) {
       if (i >= urls.length) return reject(new Error('تعذر تحميل المكتبة. تحقق من اتصال الإنترنت ثم أعد المحاولة.'));
       const sc = document.createElement('script');
       sc.src = urls[i++];
-      sc.onload = () => (test() ? resolve() : next());
-      sc.onerror = () => { sc.remove(); next(); };
+      let done = false;
+      const go = ok => { if (done) return; done = true; clearTimeout(tm); if (ok && test()) resolve(); else { sc.remove(); next(); } };
+      const tm = setTimeout(() => go(false), 3500);
+      sc.onload = () => go(true);
+      sc.onerror = () => go(false);
       document.head.appendChild(sc);
     };
     next();
@@ -620,8 +623,18 @@ const PDF_URLS = ['jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
   'https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js'];
+function showToast(msg, ok) {
+  let t = document.getElementById('toastBox');
+  if (!t) { t = document.createElement('div'); t.id = 'toastBox'; t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:24px;z-index:99999;padding:14px;border-radius:12px;color:#fff;font-weight:bold;text-align:center;font-size:16px;box-shadow:0 4px 16px rgba(0,0,0,.3)'; document.body.appendChild(t); }
+  t.style.background = ok ? '#15803d' : '#b45309'; t.textContent = msg; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 3500);
+}
 function handleScanResult(decodedText) {
+  window.lastScanned = decodedText;
   stopScanner();
+  try { if (navigator.vibrate) navigator.vibrate(60); } catch (_) {}
+  if (scanMode === 'search' || scanMode === 'sale') { const h = findItemByCode(decodedText); if (h) showToast('✅ ' + h.name, true); }
+  if (scanMode === 'search') setTimeout(() => { try { const f = findItemByCode(decodedText); if (!f) alert('تم قراءة الرمز: ' + decodedText + '\nلكنه غير مربوط بأي صنف. اربطه من إدارة المخزون ← تعديل الصنف ← رمز QR المصنع.'); } catch (_) {} }, 100);
   if (scanMode === 'search') {
     document.getElementById('searchInput').value = decodedText;
     resetLimitAndRender();
@@ -636,6 +649,11 @@ function handleScanResult(decodedText) {
 }
 let nativeScan = null;
 let _detCanvas = null;
+function scanStatus(t, bad) {
+  const m = document.getElementById('scanMsg'); if (!m) return;
+  m.textContent = t;
+  m.style.cssText = 'font-size:15px;font-weight:bold;padding:10px;border-radius:10px;min-height:20px;' + (bad ? 'background:#fee2e2;color:#991b1b' : 'background:#e0f2fe;color:#075985');
+}
 // يجرّب الكشف على الإطار كاملاً ثم على نوافذ مكبّرة ومعززة التباين (للملصقات الصغيرة 1 سم)
 async function detectDeep(detector, src, sw, sh, deep) {
   let r = await detector.detect(src);
@@ -662,7 +680,7 @@ async function detectDeep(detector, src, sw, sh, deep) {
 async function makeDetector() {
   const formats = ['qr_code', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'codabar', 'data_matrix'];
   let supported = formats;
-  try { const sup = await BarcodeDetector.getSupportedFormats(); supported = formats.filter(f => sup.includes(f)); } catch (_) {}
+  try { const sup = await BarcodeDetector.getSupportedFormats(); window.__supFormats = sup.join(','); supported = formats.filter(f => sup.includes(f)); } catch (_) {}
   return new BarcodeDetector({ formats: supported.length ? supported : undefined });
 }
 // مسح صورة ثابتة (من الكاميرا الأصلية أو المعرض) — الأدق للملصقات الصغيرة
@@ -670,19 +688,19 @@ async function scanImageFile(file) {
   const msg = document.getElementById('scanMsg');
   if (!file) return;
   if (!('BarcodeDetector' in window)) { alert('هذا المتصفح لا يدعم قراءة الصور. استخدم Chrome.'); return; }
-  if (msg) msg.textContent = 'جارٍ تحليل الصورة...';
+  scanStatus('⏳ جارٍ تحليل الصورة...');
   try {
     const bmp = await createImageBitmap(file);
     const det = await makeDetector();
     const val = await detectDeep(det, bmp, bmp.width, bmp.height, true);
     if (val) { handleScanResult(val); return; }
-    if (msg) msg.textContent = 'لم يُقرأ الرمز في الصورة. قرّب الهاتف أكثر (10–15 سم) وتأكد من التركيز ثم أعد التصوير.';
-  } catch (e) { if (msg) msg.textContent = 'تعذر تحليل الصورة.'; }
+    scanStatus('❌ لم يتمكن التطبيق من قراءة أي رمز في هذه الصورة. قرّب الهاتف أكثر (10–15 سم) وتأكد أن الرمز واضح وحاد ثم أعد التصوير.', true);
+  } catch (e) { scanStatus('❌ تعذر تحليل الصورة.', true); }
 }
 async function takeStillAndScan() {
   const msg = document.getElementById('scanMsg');
   if (!nativeScan) return;
-  if (msg) msg.textContent = 'جارٍ التقاط صورة عالية الدقة...';
+  scanStatus('⏳ جارٍ التقاط صورة وتحليلها...');
   try {
     const track = nativeScan.stream.getVideoTracks()[0];
     let src = null, w, h;
@@ -692,8 +710,8 @@ async function takeStillAndScan() {
     if (!src) { src = nativeScan.video; w = src.videoWidth; h = src.videoHeight; }
     const val = await detectDeep(nativeScan.detector, src, w, h, true);
     if (val) { handleScanResult(val); return; }
-    if (msg) msg.textContent = 'لم يُقرأ الرمز. قرّب الهاتف قليلاً، انتظر التركيز، ثم أعد الضغط.';
-  } catch (e) { if (msg) msg.textContent = 'تعذر التقاط الصورة.'; }
+    scanStatus('❌ لم يُقرأ أي رمز. قرّب الهاتف قليلاً، انتظر التركيز، ثم أعد الضغط.', true);
+  } catch (e) { scanStatus('❌ تعذر التقاط الصورة.', true); }
 }
 // ماسح مدمج في Chrome (BarcodeDetector) لا يحتاج أي مكتبة خارجية ويعمل بدون إنترنت
 async function startNativeScanner() {
@@ -733,30 +751,35 @@ async function startNativeScanner() {
   if (tb) { let on = false; tb.onclick = () => { on = !on; try { track.applyConstraints({ advanced: [{ torch: on }] }); } catch (_) {} tb.textContent = on ? '🔦 إطفاء' : '🔦 إضاءة'; }; }
   await video.play();
   nativeScan = { stream, video, detector, active: true };
+  scanStatus('✅ القارئ جاهز — قرّب الهاتف 10–15 سم من الرمز.');
+  setTimeout(() => { if (nativeScan && nativeScan.active) scanStatus('⚠️ لم يُقرأ شيء بعد. اضغط «التقاط ومسح بدقة عالية» أو «تصوير بكاميرا الهاتف الأصلية».', true); }, 8000);
   let n = 0;
   const tick = async () => {
     if (!nativeScan || !nativeScan.active) return;
     try {
       if (video.readyState >= 2 && video.videoWidth) {
         n++;
+        if (n % 8 === 0) { const m = document.getElementById('scanMsg'); if (m) m.textContent = '🔎 الكاميرا تعمل — جارٍ البحث عن رمز... (' + n + ' لقطة). قرّب 10–15 سم وثبّت الهاتف.'; }
         const val = await detectDeep(detector, video, video.videoWidth, video.videoHeight, n % 3 === 0);
         if (val) { handleScanResult(val); return; }
       }
-    } catch (_) {}
+    } catch (e) { window.__scanErr = String(e && e.message || e); const m = document.getElementById('scanMsg'); if (m) m.textContent = '⚠️ خطأ في القارئ: ' + window.__scanErr + ' | الصيغ المدعومة: ' + (window.__supFormats || 'غير معروفة'); }
     setTimeout(tick, 120);
   };
   tick();
 }
 async function openScanner(mode) {
   scanMode = mode;
+  document.getElementById('scannerModal').classList.add('active');
+  const hasCam = navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+  // الماسح المدمج أولاً: أسرع (لا ينتظر تحميل مكتبات) ويعمل بدون إنترنت
+  if ('BarcodeDetector' in window && hasCam) {
+    try { await startNativeScanner(); return; }
+    catch (err) { alert('تعذر فتح الكاميرا: تأكد من فتح التطبيق عبر Chrome ومنح صلاحية الكاميرا.'); stopScanner(); return; }
+  }
   let libOk = true;
   try { await loadScriptChain(SCANNER_URLS, () => typeof Html5QrCode !== 'undefined'); } catch (e) { libOk = false; }
-  document.getElementById('scannerModal').classList.add('active');
   if (!libOk) {
-    if ('BarcodeDetector' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      try { await startNativeScanner(); return; }
-      catch (err) { alert('تعذر فتح الكاميرا: تأكد من فتح التطبيق عبر Chrome ومنح صلاحية الكاميرا.'); stopScanner(); return; }
-    }
     alert('مكتبة المسح غير محمّلة وهذا المتصفح لا يدعم المسح المدمج. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.');
     stopScanner(); return;
   }
